@@ -17,6 +17,7 @@ import os
 import re
 import signal
 import sqlite3
+import stat
 import subprocess
 import time
 from collections.abc import Iterable, Mapping
@@ -64,6 +65,7 @@ class BridgeConfig:
     bot_username: str
     allowed_sender_ids: frozenset[int]
     session_name: str
+    tmux_socket_path: Path
     expected_cwd: Path
     profiles_root: Path
     state_path: Path
@@ -93,6 +95,16 @@ class BridgeConfig:
         source_chat_id = _strict_int(target.get("chat_id"), "runtime_target.chat_id")
         source_thread_id = _positive_int(target.get("thread_id"), "runtime_target.thread_id")
         session_name = f"cc-{str(source_chat_id).replace('-', 'n')}-{source_thread_id}"
+        tmux_socket_path = Path(
+            _required_string(raw.get("tmux_socket"), "tmux_socket")
+        ).resolve(strict=True)
+        socket_stat = tmux_socket_path.stat()
+        if (
+            tmux_socket_path.is_symlink()
+            or not stat.S_ISSOCK(socket_stat.st_mode)
+            or socket_stat.st_uid != os.getuid()
+        ):
+            raise BridgeError("tmux_socket must be an owned Unix socket")
 
         allowed = {peer_id}
         raw_owner_ids = raw.get("owner_user_ids", [])
@@ -145,6 +157,7 @@ class BridgeConfig:
             bot_username=bot_username,
             allowed_sender_ids=frozenset(allowed),
             session_name=session_name,
+            tmux_socket_path=tmux_socket_path,
             expected_cwd=expected_cwd,
             profiles_root=profiles_root,
             state_path=state_path,
@@ -584,6 +597,8 @@ class TmuxSessionRoute:
         output = _run(
             [
                 "tmux",
+                "-S",
+                str(self.config.tmux_socket_path),
                 "list-panes",
                 "-s",
                 "-t",
@@ -662,11 +677,12 @@ class TmuxSessionRoute:
 
     def inject(self, route: LiveRoute, prompt: str) -> None:
         buffer_name = "peer-" + hashlib.sha256(prompt.encode()).hexdigest()[:16]
-        _run(["tmux", "load-buffer", "-b", buffer_name, "-"], input_text=prompt)
+        tmux = ["tmux", "-S", str(self.config.tmux_socket_path)]
+        _run([*tmux, "load-buffer", "-b", buffer_name, "-"], input_text=prompt)
         try:
             _run(
                 [
-                    "tmux",
+                    *tmux,
                     "paste-buffer",
                     "-d",
                     "-b",
@@ -676,10 +692,10 @@ class TmuxSessionRoute:
                 ]
             )
             time.sleep(0.35)
-            _run(["tmux", "send-keys", "-t", route.pane_id, "Enter"])
+            _run([*tmux, "send-keys", "-t", route.pane_id, "Enter"])
         finally:
             subprocess.run(
-                ["tmux", "delete-buffer", "-b", buffer_name],
+                [*tmux, "delete-buffer", "-b", buffer_name],
                 check=False,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

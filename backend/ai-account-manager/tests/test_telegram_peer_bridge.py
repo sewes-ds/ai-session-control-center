@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import socket
 import sqlite3
 import time
 from pathlib import Path
@@ -26,6 +27,9 @@ def _config_file(tmp_path: Path, **overrides: object) -> Path:
     profiles = tmp_path / "profiles"
     cwd.mkdir()
     profiles.mkdir()
+    tmux_socket = tmp_path / "tmux.sock"
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(str(tmux_socket))
     value: dict[str, object] = {
         "schema_version": 1,
         "chat_id": -5590363863,
@@ -47,6 +51,7 @@ def _config_file(tmp_path: Path, **overrides: object) -> Path:
             "cwd": str(cwd),
         },
         "profiles_root": str(profiles),
+        "tmux_socket": str(tmux_socket),
         "task_scopes": {"MUNERMAN": ["status"]},
     }
     value.update(overrides)

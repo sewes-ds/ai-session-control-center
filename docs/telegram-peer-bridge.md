@@ -10,7 +10,9 @@ and routes an accepted request into one explicitly configured, already-running
 tmux TUI. The agent remains the only writer in its project root.
 
 The bridge fails closed when the live pane, cwd, provider process, profile root,
-session id, or rollout cannot be proven. It never falls back to cwd-only routing.
+session id, owned tmux socket, or rollout cannot be proven. The tmux socket is an
+explicit configuration value; the service never relies on an inherited `TMUX`
+environment variable. It never falls back to cwd-only routing.
 For `TEST-TG ping`, the bridge returns a synthetic transport result without
 touching tmux or invoking a model.
 
