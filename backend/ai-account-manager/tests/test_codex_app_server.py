@@ -5,12 +5,15 @@ import stat
 import subprocess
 import sys
 import textwrap
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from ai_account_manager.core.config import AppSettings
-from ai_account_manager.providers.codex import app_server
-from ai_account_manager.providers.codex.app_server import run_codex_app_server_probe
+from ai_account_manager.providers.codex.app_server import (
+    call_codex_app_server_account_method,
+    run_codex_app_server_probe,
+)
 
 
 def _settings(tmp_path: Path, *, timeout: float = 2.0) -> AppSettings:
@@ -157,8 +160,8 @@ def test_app_server_uses_temp_codex_home_and_auth_only(monkeypatch, tmp_path: Pa
     settings = _settings(tmp_path)
     profile = _profile(settings)
     fake = _fake_server(tmp_path)
+    settings = replace(settings, codex_binary=fake)
     log_path = tmp_path / "server-log.json"
-    monkeypatch.setattr(app_server, "CODEX_APP_SERVER_BINARY", fake)
     monkeypatch.setenv("OPENAI_API_KEY", "should-not-inherit")
     factory, calls = _runner(fake, log_path)
 
@@ -175,12 +178,12 @@ def test_app_server_uses_temp_codex_home_and_auth_only(monkeypatch, tmp_path: Pa
     assert result.temp_home_removed is True
 
 
-def test_app_server_request_sequence_pagination_and_no_consume(monkeypatch, tmp_path: Path) -> None:
+def test_app_server_request_sequence_pagination_and_no_consume(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     _profile(settings)
     fake = _fake_server(tmp_path)
+    settings = replace(settings, codex_binary=fake)
     log_path = tmp_path / "server-log.json"
-    monkeypatch.setattr(app_server, "CODEX_APP_SERVER_BINARY", fake)
     factory, _calls = _runner(fake, log_path)
 
     result = run_codex_app_server_probe("codex_a", settings=settings, process_factory=factory)
@@ -201,13 +204,30 @@ def test_app_server_request_sequence_pagination_and_no_consume(monkeypatch, tmp_
     assert result.request_methods_sent[: len(log["sequence"])] == log["sequence"]
 
 
-def test_app_server_method_failures_are_partial_and_stderr_sanitized(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_account_method_uses_configured_codex_binary(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     _profile(settings)
     fake = _fake_server(tmp_path)
-    monkeypatch.setattr(app_server, "CODEX_APP_SERVER_BINARY", fake)
+    settings = replace(settings, codex_binary=fake)
+    factory, calls = _runner(fake, tmp_path / "account-method-log.json")
+
+    result = call_codex_app_server_account_method(
+        "codex_a",
+        method="account/rateLimits/read",
+        include_params=False,
+        settings=settings,
+        process_factory=factory,
+    )
+
+    assert calls[0]["argv"] == [str(fake), "app-server", "--listen", "stdio://"]
+    assert result["rateLimits"]["primary"]["usedPercent"] == 25.0
+
+
+def test_app_server_method_failures_are_partial_and_stderr_sanitized(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    _profile(settings)
+    fake = _fake_server(tmp_path)
+    settings = replace(settings, codex_binary=fake)
     factory, _calls = _runner(fake, tmp_path / "server-log.json", mode="partial")
 
     result = run_codex_app_server_probe("codex_a", settings=settings, process_factory=factory)
@@ -218,11 +238,11 @@ def test_app_server_method_failures_are_partial_and_stderr_sanitized(
     assert "should-not-leak-token" not in result.stderr_safe
 
 
-def test_app_server_rejects_bad_model_pagination(monkeypatch, tmp_path: Path) -> None:
+def test_app_server_rejects_bad_model_pagination(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     _profile(settings)
     fake = _fake_server(tmp_path)
-    monkeypatch.setattr(app_server, "CODEX_APP_SERVER_BINARY", fake)
+    settings = replace(settings, codex_binary=fake)
 
     factory, _calls = _runner(fake, tmp_path / "empty-log.json", mode="empty")
     empty = run_codex_app_server_probe("codex_a", settings=settings, process_factory=factory)
@@ -233,13 +253,11 @@ def test_app_server_rejects_bad_model_pagination(monkeypatch, tmp_path: Path) ->
     assert repeated.methods["models"].error_code == "repeated_cursor"
 
 
-def test_app_server_malformed_timeout_and_oversized_fail_safely(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_app_server_malformed_timeout_and_oversized_fail_safely(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     _profile(settings)
     fake = _fake_server(tmp_path)
-    monkeypatch.setattr(app_server, "CODEX_APP_SERVER_BINARY", fake)
+    settings = replace(settings, codex_binary=fake)
 
     factory, _calls = _runner(fake, tmp_path / "malformed-log.json", mode="malformed")
     malformed = run_codex_app_server_probe("codex_a", settings=settings, process_factory=factory)
@@ -251,6 +269,7 @@ def test_app_server_malformed_timeout_and_oversized_fail_safely(
 
     timeout_settings = _settings(tmp_path / "timeout-case", timeout=0.2)
     _profile(timeout_settings)
+    timeout_settings = replace(timeout_settings, codex_binary=fake)
     factory, _calls = _runner(fake, tmp_path / "timeout-log.json", mode="timeout")
     timeout = run_codex_app_server_probe(
         "codex_a", settings=timeout_settings, process_factory=factory

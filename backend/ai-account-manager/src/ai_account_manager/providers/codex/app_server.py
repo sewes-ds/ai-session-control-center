@@ -15,7 +15,6 @@ from typing import Any, BinaryIO, Callable
 
 from ai_account_manager.core.config import AppSettings, get_settings
 
-CODEX_APP_SERVER_BINARY = Path.home() / ".local" / "bin" / "codex"
 _SAFE_SLUG_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,80}$")
 _SECRET_ENV_RE = re.compile(r"(TOKEN|COOKIE|AUTH|SECRET|PASSWORD|PASSWD|KEY)", re.IGNORECASE)
 _TOKEN_LIKE_RE = re.compile(
@@ -221,11 +220,12 @@ def _terminate(process: subprocess.Popen[str]) -> None:
 def _start_process(
     codex_home: Path,
     *,
+    codex_binary: Path,
     process_factory: ProcessFactory | None = None,
 ) -> subprocess.Popen[bytes]:
     factory = process_factory or subprocess.Popen
     return factory(
-        [str(CODEX_APP_SERVER_BINARY), "app-server", "--listen", "stdio://"],
+        [str(codex_binary), "app-server", "--listen", "stdio://"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -260,7 +260,11 @@ def run_codex_app_server_probe(
         codex_home.mkdir(mode=0o700)
         shutil.copy2(auth_json, codex_home / "auth.json", follow_symlinks=True)
         os.chmod(codex_home / "auth.json", 0o600)
-        process = _start_process(codex_home, process_factory=process_factory)
+        process = _start_process(
+            codex_home,
+            codex_binary=settings.codex_binary,
+            process_factory=process_factory,
+        )
         client = _JsonLineClient(
             process,
             timeout_seconds=settings.codex_app_server_timeout_seconds,
@@ -385,7 +389,11 @@ def call_codex_app_server_account_method(
         codex_home.mkdir(mode=0o700)
         shutil.copy2(auth_json, codex_home / "auth.json", follow_symlinks=True)
         os.chmod(codex_home / "auth.json", 0o600)
-        process = _start_process(codex_home, process_factory=process_factory)
+        process = _start_process(
+            codex_home,
+            codex_binary=settings.codex_binary,
+            process_factory=process_factory,
+        )
         sent: list[str] = []
         client = _JsonLineClient(
             process,
