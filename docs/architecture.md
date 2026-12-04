@@ -12,7 +12,13 @@ not own Telegram message delivery or provider processes.
 | Mini App / future PWA | user interaction through the backend API | provider logic, secrets, direct Runtime access |
 | AI Agent Runtime | local Unix-socket protocol, process lifecycle, last-known-good launch state | Telegram API calls, global CUS policy |
 | Telegram Agent | topic input/output and conversation transport | account policy or CUS state |
+| Optional peer bridge | one allowlisted ordinary-group route to one already-running tmux session | provider selection, Runtime lifecycle, agent launch, project writes |
 | Provider adapter | provider-specific profile, capability, quota, and launcher behavior | Telegram-specific behavior |
+
+The optional peer bridge is a separate supervised process. It is not loaded by
+the CUS backend, Runtime, or Telegram Agent, and it has independent credentials,
+durable state, deployment, health, and rollback. Its presence does not expand
+Runtime's Telegram boundary.
 
 ## Runtime V1 data flow
 

@@ -26,6 +26,12 @@ user allowlist. Use a dedicated CUS Bot credential for onboarding; do not reuse 
 working Telegram Agent token. Webhook and onboarding secrets should be independently
 generated high-entropy values.
 
+An optional peer bridge must use its own bot credential, exact chat and numeric
+sender allowlists, and a single local long-poll consumer lock. Its state and token
+stay outside Git. It must reject anonymous senders, unrelated messages, closed
+correlation chains, and ambiguous tmux routes. Unknown Telegram delivery outcomes
+are never automatically resent.
+
 ## Before publishing or deploying
 
 Run `./scripts/prepush_check.sh`, review `git diff --cached`, and verify that no

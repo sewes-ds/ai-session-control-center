@@ -1,0 +1,22 @@
+[Unit]
+Description=CUS standalone Telegram peer bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__CUS_ROOT__/backend/ai-account-manager
+Environment=PYTHONUNBUFFERED=1
+UMask=0077
+ExecStart=__PYTHON__ -m ai_account_manager.integrations.telegram_peer_bridge --config __BRIDGE_CONFIG__ --token-env __TOKEN_ENV__ --state __STATE_DB__ --lock __LOCK_FILE__
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=default.target
