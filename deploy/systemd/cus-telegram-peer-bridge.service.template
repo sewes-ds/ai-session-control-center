@@ -13,9 +13,10 @@ Restart=on-failure
 RestartSec=5
 TimeoutStopSec=20
 NoNewPrivileges=true
-ProtectKernelTunables=true
-ProtectControlGroups=true
 RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=default.target

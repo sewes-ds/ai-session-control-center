@@ -24,7 +24,9 @@ deduplicated.
 Deployment uses a dedicated systemd user unit, state directory, lock file,
 credential file, and immutable CUS release. Stopping or rolling back this unit
 does not restart Runtime, Telegram Agent, CUS backend, or the agent session.
-The unit deliberately does not enable `ProtectSystem`: on the target user-systemd
-that mount namespace denies same-user `/proc/<pid>` reads and would prevent exact
-Codex process attestation. `NoNewPrivileges`, kernel/control-group protection,
-private state permissions, and fail-closed route checks remain enabled.
+The unit deliberately avoids systemd options that create a mount namespace
+(`ProtectSystem`, `ProtectKernelTunables`, and `ProtectControlGroups`): on the
+target user-systemd that namespace denies same-user `/proc/<pid>` reads and would
+prevent exact Codex process attestation. `NoNewPrivileges`, SUID/SGID and namespace
+restrictions, locked personality, native syscall architecture, private state
+permissions, and fail-closed route checks remain enabled.
