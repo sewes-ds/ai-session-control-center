@@ -68,15 +68,13 @@ def _load_config(tmp_path: Path, **overrides: object) -> BridgeConfig:
     )
 
 
-def test_config_derives_exact_session_and_scopes(tmp_path: Path) -> None:
+def test_config_derives_exact_session_and_synthetic_transport_probe(tmp_path: Path) -> None:
     config = _load_config(tmp_path, owner_user_ids=[12345])
 
     assert config.session_name == "cc-n1003920697599-81328"
     assert config.allowed_sender_ids == frozenset({9130709860, 12345})
-    assert config.task_scopes == {
-        "TEST-TG": frozenset({"ping"}),
-        "MUNERMAN": frozenset({"status"}),
-    }
+    assert config.synthetic_task == "TEST-TG"
+    assert config.synthetic_body == "ping"
 
 
 @pytest.mark.parametrize(
@@ -85,7 +83,6 @@ def test_config_derives_exact_session_and_scopes(tmp_path: Path) -> None:
         {"message_thread_id": 1},
         {"chat_id": 5590363863},
         {"owner_user_ids": [9203243843]},
-        {"task_scopes": {"MUNERMAN": []}},
     ],
 )
 def test_config_fails_closed(tmp_path: Path, overrides: dict[str, object]) -> None:
@@ -97,7 +94,11 @@ def test_wire_parser_accepts_only_exact_addressed_request() -> None:
     assert parse_addressed_request(
         "/ask@AcademusArchitectBot task=TEST-TG request=req-1 ping",
         bot_username="AcademusArchitectBot",
-    ) == ParsedRequest(task="TEST-TG", request_id="req-1", body="ping")
+    ) == ParsedRequest(
+        task="TEST-TG",
+        request_id="req-1",
+        body="ping",
+    )
     assert (
         parse_addressed_request("ordinary group text", bot_username="AcademusArchitectBot")
         is None
@@ -109,11 +110,215 @@ def test_wire_parser_accepts_only_exact_addressed_request() -> None:
         )
         is None
     )
-    with pytest.raises(BridgeError):
-        parse_addressed_request(
-            "/ask@AcademusArchitectBot task=TEST-TG request=req-1 RESULT done",
-            bot_username="AcademusArchitectBot",
+    assert parse_addressed_request(
+        "/ask@AcademusArchitectBot task=TEST-TG request=req-1 RESULT done",
+        bot_username="AcademusArchitectBot",
+    ) == ParsedRequest(task="TEST-TG", request_id="req-1", body="RESULT done")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "status",
+        "status: точный код ошибки",
+        "status точный метод клиента",
+        "произвольный вопрос без специального action",
+    ],
+)
+def test_wire_parser_preserves_the_complete_peer_message(body: str) -> None:
+    parsed = parse_addressed_request(
+        f"/ask@AcademusArchitectBot task=MUNERMAN request=req-status {body}",
+        bot_username="AcademusArchitectBot",
+    )
+
+    assert parsed == ParsedRequest(
+        task="MUNERMAN",
+        request_id="req-status",
+        body=body,
+    )
+
+
+def test_incident_status_details_is_queued_without_expanding_scope(tmp_path: Path) -> None:
+    config = _load_config(tmp_path)
+    store = BridgeStore(config.state_path)
+    telegram = _FakeTelegram()
+    bridge = TelegramPeerBridge(
+        config=config,
+        store=store,
+        telegram=telegram,  # type: ignore[arg-type]
+        route=_RouteMustNotRun(),  # type: ignore[arg-type]
+    )
+    now = int(time.time())
+    detail = (
+        "status: сообщи точный метод клиента Grain, код ошибки записи и путь. "
+        "По возможности дай timestamp и command name, без токенов. "
+        "Только диагностика, никаких изменений."
+    )
+    message: dict[str, Any] = {
+        "message_id": 154,
+        "date": now,
+        "chat": {"id": config.chat_id},
+        "from": {"id": 9130709860, "is_bot": True},
+        "text": (
+            "/ask@AcademusArchitectBot task=MUNERMAN "
+            f"request=MARK-MUNERMAN-WRITE-20261204-01 {detail}"
+        ),
+    }
+
+    try:
+        assert asyncio.run(bridge._handle_message(message, update_id=151456600)) == "QUEUED"
+        row = store.next_request()
+        assert row is not None
+        assert row["message_id"] == 154
+        assert row["body"] == detail
+        assert telegram.sent == []
+    finally:
+        store.close()
+
+
+def test_allowed_peer_message_is_not_filtered_by_action_or_configured_task(
+    tmp_path: Path,
+) -> None:
+    config = _load_config(tmp_path)
+    store = BridgeStore(config.state_path)
+    telegram = _FakeTelegram()
+    bridge = TelegramPeerBridge(
+        config=config,
+        store=store,
+        telegram=telegram,  # type: ignore[arg-type]
+        route=_RouteMustNotRun(),  # type: ignore[arg-type]
+    )
+    now = int(time.time())
+    base: dict[str, Any] = {
+        "message_id": 160,
+        "date": now,
+        "chat": {"id": config.chat_id},
+        "from": {"id": 9130709860, "is_bot": True},
+        "text": (
+            "/ask@AcademusArchitectBot task=UNLISTED-TASK "
+            "request=req-unfiltered произвольный вопрос для Architect"
+        ),
+    }
+
+    try:
+        assert asyncio.run(bridge._handle_message(base, update_id=700)) == "QUEUED"
+        assert telegram.sent == []
+        row = store.next_request()
+        assert row is not None
+        assert row["message_id"] == 160
+        assert row["task"] == "UNLISTED-TASK"
+        assert row["body"] == "произвольный вопрос для Architect"
+    finally:
+        store.close()
+
+
+def test_allowed_peer_gets_feedback_for_malformed_and_expired_requests(
+    tmp_path: Path,
+) -> None:
+    config = _load_config(tmp_path)
+    store = BridgeStore(config.state_path)
+    telegram = _FakeTelegram()
+    bridge = TelegramPeerBridge(
+        config=config,
+        store=store,
+        telegram=telegram,  # type: ignore[arg-type]
+        route=_RouteMustNotRun(),  # type: ignore[arg-type]
+    )
+    now = int(time.time())
+    malformed: dict[str, Any] = {
+        "message_id": 170,
+        "date": now,
+        "chat": {"id": config.chat_id},
+        "from": {"id": 9130709860},
+        "text": "/ask@AcademusArchitectBot task=MUNERMAN request=req-empty",
+    }
+    expired = {
+        **malformed,
+        "message_id": 171,
+        "date": now - config.request_ttl_seconds - 1,
+        "text": (
+            "/ask@AcademusArchitectBot task=MUNERMAN "
+            "request=req-expired status: details"
+        ),
+    }
+
+    async def exercise() -> None:
+        assert await bridge._handle_message(malformed, update_id=710) == (
+            "REJECTED_MALFORMED_REQUEST"
         )
+        duplicate = dict(malformed, message_id=172)
+        assert await bridge._handle_message(duplicate, update_id=712) == (
+            "DUPLICATE_OR_CLOSED_CHAIN"
+        )
+        assert await bridge._handle_message(expired, update_id=711) == (
+            "REJECTED_REQUEST_EXPIRED"
+        )
+
+    try:
+        asyncio.run(exercise())
+        assert len(telegram.sent) == 2
+        assert telegram.sent[0]["text"] == (
+            "BLOCKED task=MUNERMAN request=req-empty code=MALFORMED_REQUEST"
+        )
+        assert "code=REQUEST_EXPIRED" in str(telegram.sent[1]["text"])
+    finally:
+        store.close()
+
+
+def test_ready_rejection_is_delivered_once_after_restart(tmp_path: Path) -> None:
+    config = _load_config(tmp_path)
+    store = BridgeStore(config.state_path)
+    now = int(time.time())
+    row = store.record_rejection(
+        update_id=720,
+        sender_id=9130709860,
+        chat_id=config.chat_id,
+        message_id=180,
+        task="MUNERMAN",
+        request_id="req-restart-rejection",
+        outcome="MALFORMED_REQUEST",
+        created_at=now,
+        feedback_limit=4,
+    )
+    assert row is not None
+    store.close()
+
+    async def run_worker(bridge: TelegramPeerBridge, sent: list[dict[str, object]]) -> None:
+        worker = asyncio.create_task(bridge._work_queue())
+        for _ in range(50):
+            if sent:
+                break
+            await asyncio.sleep(0.01)
+        bridge.stop_event.set()
+        await worker
+
+    reopened = BridgeStore(config.state_path)
+    first_telegram = _FakeTelegram()
+    first_bridge = TelegramPeerBridge(
+        config=config,
+        store=reopened,
+        telegram=first_telegram,  # type: ignore[arg-type]
+        route=_RouteMustNotRun(),  # type: ignore[arg-type]
+    )
+    try:
+        asyncio.run(run_worker(first_bridge, first_telegram.sent))
+        assert len(first_telegram.sent) == 1
+    finally:
+        reopened.close()
+
+    final_store = BridgeStore(config.state_path)
+    second_telegram = _FakeTelegram()
+    second_bridge = TelegramPeerBridge(
+        config=config,
+        store=final_store,
+        telegram=second_telegram,  # type: ignore[arg-type]
+        route=_RouteMustNotRun(),  # type: ignore[arg-type]
+    )
+    try:
+        asyncio.run(run_worker(second_bridge, second_telegram.sent))
+        assert second_telegram.sent == []
+    finally:
+        final_store.close()
 
 
 def test_store_deduplicates_update_request_and_delivery(tmp_path: Path) -> None:
@@ -232,15 +437,13 @@ def test_ingress_rejects_unrelated_unauthorized_and_sender_chat(tmp_path: Path) 
         anonymous = dict(base, sender_chat={"id": -1})
         terminal = dict(
             base,
-            text=(
-                "/ask@AcademusArchitectBot task=TEST-TG "
-                "request=req-2 BLOCKED loop"
-            ),
+            text="BLOCKED task=TEST-TG request=req-2 loop",
         )
         assert await bridge._handle_message(plain) == "NOT_ADDRESSED"
         assert await bridge._handle_message(unauthorized) == "UNAUTHORIZED"
         assert await bridge._handle_message(anonymous) == "ANONYMOUS_OR_THREADED"
-        assert await bridge._handle_message(terminal) == "MALFORMED_OR_TERMINAL"
+        assert await bridge._handle_message(terminal, update_id=13) == "NOT_ADDRESSED"
+        assert bridge.telegram.sent == []  # type: ignore[attr-defined]
         assert store.next_request() is None
 
     try:

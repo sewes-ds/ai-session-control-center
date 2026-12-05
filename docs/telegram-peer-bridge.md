@@ -9,6 +9,30 @@ group. It validates exact numeric identities, maintains a private SQLite queue,
 and routes an accepted request into one explicitly configured, already-running
 tmux TUI. The agent remains the only writer in its project root.
 
+The bridge is a transport boundary, not a semantic task dispatcher. After the
+configured chat, numeric sender, bot address, `task`, `request`, freshness,
+deduplication, rate, and queue checks pass, the complete request body is
+forwarded to the existing agent without action-name or task-scope filtering.
+The agent decides how to handle the message under its current ROLE,
+`AGENTS.md`, state, ADRs, and project policy. A message does not grant new
+authority merely because it arrived through the bridge. Legacy `task_scopes`
+keys in a schema-v1 deployment file are ignored and must not be interpreted as
+transport allowlists.
+
+Wire format for Mark and other explicitly configured peers:
+
+```text
+/ask@<bot_username> task=<task> request=<unique_request_id> <complete message>
+```
+
+`status`, `status: details`, `status details`, and other message bodies are
+transported identically. An empty or malformed envelope, an expired request, a
+rate-limited request, or a full queue receives at most one correlated
+`BLOCKED ... code=<reason>` from an allowed peer. Unknown chats, senders,
+anonymous senders, unrelated text, and ordinary terminal replies remain
+silent. Rejection records retain routing IDs and outcome but never the rejected
+message body.
+
 The bridge fails closed when the live pane, cwd, provider process, profile root,
 session id, owned tmux socket, or rollout cannot be proven. The tmux socket is an
 explicit configuration value; the service never relies on an inherited `TMUX`
