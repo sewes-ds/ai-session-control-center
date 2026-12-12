@@ -41,3 +41,16 @@ Runtime outage returns an explicit retryable or pending state. CUS does not fall
 to a default provider profile. Notification outcomes distinguish confirmed delivery,
 definite retryable failure, and delivery-unknown network outcomes so retries do not
 claim stronger guarantees than Telegram provides.
+
+## Observation and delivery status
+
+A new observed change requires a fresh status from the same Runtime namespace
+and binding. The sole live process must confirm the event ID, evidence digest,
+sequence, provider, profile, model, effort and current-launch origin. Committed
+receipts retain idempotent retry semantics. A legacy observation without proof
+cannot change the selected settings. Upgrade the control plane before enabling
+the new observed-change producer and drain older proposals before cutover.
+
+The public binding response excludes failed starts from the active count.
+The optional channel_delivery field reports PENDING or UNKNOWN independently
+of health and activity. An absent value makes no delivery claim.

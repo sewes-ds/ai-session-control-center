@@ -19,6 +19,7 @@ from ai_account_manager.integrations.ai_agent_runtime import (
     RuntimeConnectorError,
 )
 from ai_account_manager.integrations.cus_bot import CusBotDeliveryError
+from ai_account_manager.integrations.runtime_health import _runtime_bindings
 from ai_account_manager.schemas.runtime_control import (
     ObservedSpecProposalRecord,
     RuntimeBindingRecord,
@@ -39,6 +40,46 @@ class RuntimeReconcileReport:
     notifications_delivery_unknown: int
     notifications_rejected: int
     deferred_other_events: int
+
+
+def _live_observation(
+    response: dict[str, Any], binding: RuntimeBindingRecord, proposal: ObservedSpecProposalRecord
+) -> bool:
+    """A valid model selection alone cannot attest the origin of an observation."""
+    records = _runtime_bindings(response, binding.agent_instance_id)
+    row = records.get(binding.binding_id)
+    if (
+        row is None
+        or row.get("health") in ("CORRELATION_MISMATCH", "ERROR")
+        or not isinstance(row.get("instances"), list)
+    ):
+        return False
+    live = [
+        item
+        for item in row["instances"]
+        if isinstance(item, dict)
+        and item.get("lifecycle") in {"PROVISIONAL_STARTING", "IDLE", "BUSY", "PENDING_CHANGE"}
+    ]
+    if len(live) != 1 or live[0].get("lifecycle") not in {"IDLE", "BUSY"}:
+        return False
+    instance = live[0]
+    applied = instance.get("applied")
+    if not isinstance(applied, dict):
+        return False
+    evidence = applied.get("effective")
+    return (
+        instance.get("instance_id") == proposal.instance_id
+        and instance.get("heartbeat_stale") is False
+        and isinstance(evidence, dict)
+        and evidence.get("observed_current_launch") is True
+        and evidence.get("observed_event_id") == proposal.expected_event_id
+        and evidence.get("observed_evidence_digest") == proposal.evidence_digest
+        and evidence.get("observation_sequence") == proposal.observation_sequence
+        and evidence.get("actual_model") == proposal.model
+        and evidence.get("actual_reasoning_effort") == proposal.reasoning_effort
+        and evidence.get("account_profile") == binding.desired.account_profile
+        and evidence.get("provider") == binding.desired.provider
+    )
 
 
 async def reconcile_runtime_outbox_once(
@@ -100,20 +141,31 @@ async def reconcile_runtime_outbox_once(
                 "Runtime observed event payload is invalid",
                 retryable=False,
             ) from exc
-        if agent_instance_id is not None:
-            binding = read_runtime_control_store(store_path).bindings.get(proposal.binding_id)
-            if binding is None or binding.agent_instance_id != agent_instance_id:
+        store = read_runtime_control_store(store_path)
+        binding = store.bindings.get(proposal.binding_id)
+        if binding is None or (
+            agent_instance_id is not None and binding.agent_instance_id != agent_instance_id
+        ):
+            raise RuntimeConnectorError(
+                "RUNTIME_EVENT_NAMESPACE_MISMATCH",
+                "Runtime event does not belong to this AgentInstance",
+                retryable=False,
+            )
+        # Committed receipts are replayed idempotently even after their process exits.
+        verified = event_id in store.runtime_event_receipts
+        if not verified:
+            try:
+                verified = _live_observation(await connector.status(), binding, proposal)
+            except (TypeError, ValueError) as exc:
                 raise RuntimeConnectorError(
-                    "RUNTIME_EVENT_NAMESPACE_MISMATCH",
-                    "Runtime event does not belong to this AgentInstance",
-                    retryable=False,
-                )
+                    "INVALID_RUNTIME_RESPONSE", "Invalid observation status", retryable=True
+                ) from exc
         ack_state, binding = commit_observed_proposal(
             store_path,
             event_id=event_id,
             payload_digest=payload_digest,
             proposal=proposal,
-            policy_allows=policy_allows,
+            policy_allows=policy_allows if verified else lambda _binding, _proposal: False,
         )
         if ack_state == "ACKED":
             if binding is not None:

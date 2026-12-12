@@ -254,6 +254,9 @@ def test_runtime_health_route_is_authenticated_and_returns_sanitized_dto(
     ("lifecycles", "expected"),
     [
         (["IDLE"], "IDLE"),
+        (["START_FAILED"], "STOPPED"),
+        (["START_FAILED", "IDLE"], "IDLE"),
+        (["START_FAILED", "BUSY"], "BUSY"),
         (["IDLE", "BUSY"], "BUSY"),
         (["PROVISIONAL_STARTING"], "UNKNOWN"),
         (["EXITED", "RETIRED_FOR_RESTART"], "STOPPED"),
@@ -285,6 +288,7 @@ def test_runtime_activity_is_aggregated_without_process_details(
                     "source_ref": {"agent_instance_id": "agent-1"},
                     "health": "RUNTIME_HEALTHY",
                     "instances": instances,
+                    "channel_delivery": "UNKNOWN",
                 }
             ],
         }
@@ -301,6 +305,10 @@ def test_runtime_activity_is_aggregated_without_process_details(
         )
     )
     assert result.bindings[0].activity == expected
+    assert result.bindings[0].channel_delivery == "UNKNOWN"
+    assert result.bindings[0].active_instance_count == sum(
+        item in {"IDLE", "BUSY", "PROVISIONAL_STARTING", "PENDING_CHANGE"} for item in lifecycles
+    )
     encoded = result.model_dump_json()
     assert "private-" not in encoded
     assert "wrapper_pid" not in encoded

@@ -817,6 +817,13 @@
     return statusPill("Состояние работы неизвестно", "warning");
   }
 
+  function deliveryPill(project) {
+    const delivery = project.runtime_binding_health?.channel_delivery;
+    if (delivery === "UNKNOWN") return statusPill("Доставка не подтверждена", "danger");
+    if (delivery === "PENDING") return statusPill("Ожидается подтверждение ввода", "warning");
+    return "";
+  }
+
   function runtimeHealthPill(project) {
     const status = project.runtime_binding_health?.health;
     if (!status) return "";
@@ -888,6 +895,7 @@
             <div class="status-stack">
               ${activityPill(project)}
               ${runtimeHealthPill(project)}
+              ${deliveryPill(project)}
             </div>
           </div>
 

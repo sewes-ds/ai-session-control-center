@@ -91,6 +91,31 @@ def _proposal(
     )
 
 
+def _status(proposal: ObservedSpecProposalRecord) -> dict[str, Any]:
+    effective = dict(
+        provider="codex",
+        account_profile="work",
+        observed_current_launch=True,
+        observed_event_id=proposal.expected_event_id,
+        observed_evidence_digest=proposal.evidence_digest,
+        observation_sequence=proposal.observation_sequence,
+        actual_model=proposal.model,
+        actual_reasoning_effort=proposal.reasoning_effort,
+    )
+    instance = dict(
+        instance_id=proposal.instance_id,
+        lifecycle="IDLE",
+        heartbeat_stale=False,
+        applied={"effective": effective},
+    )
+    row = dict(
+        binding_id=proposal.binding_id,
+        source_ref={"agent_instance_id": "agent-1"},
+        instances=[instance],
+    )
+    return {"status": {"agent_instance_id": "agent-1", "bindings": [row]}}
+
+
 def test_observed_commit_is_idempotent_and_stale_base_cannot_overwrite(tmp_path: Path) -> None:
     path = tmp_path / "runtime-control.json"
     binding = _prepare_store(path)
@@ -165,6 +190,9 @@ def test_reconcile_applies_committed_revision_before_runtime_ack(tmp_path: Path)
         def __init__(self) -> None:
             self.operations: list[tuple[str, object]] = []
 
+        async def status(self) -> dict[str, Any]:
+            return _status(proposal)
+
         async def pull_outbox(self, *, limit: int = 50) -> tuple[dict[str, Any], ...]:
             assert limit == 50
             return (event,)
@@ -214,6 +242,9 @@ def test_runtime_apply_outage_retries_receipt_without_new_revision(tmp_path: Pat
         def __init__(self) -> None:
             self.fail = True
             self.acks = 0
+
+        async def status(self) -> dict[str, Any]:
+            return _status(proposal)
 
         async def pull_outbox(self, *, limit: int = 50) -> tuple[dict[str, Any], ...]:
             return (event,)
@@ -493,3 +524,52 @@ def test_ambiguous_notification_delivery_is_not_retried_or_duplicated(tmp_path: 
     assert connector.acks == 2
     receipt = read_runtime_control_store(path).runtime_notification_receipts[event["event_id"]]
     assert receipt.state == "DELIVERY_UNKNOWN"
+
+
+@pytest.mark.parametrize(
+    "defect", ["unverified", "stale", "wrong-instance", "ambiguous", "other-event"]
+)
+def test_unverified_runtime_cannot_overwrite_desired(tmp_path: Path, defect: str) -> None:
+    path = tmp_path / "runtime-control.json"
+    proposal = _proposal(_prepare_store(path), sequence=1)
+    response = _status(proposal)
+    instances = response["status"]["bindings"][0]["instances"]
+    item = instances[0]
+    if defect == "unverified":
+        del item["applied"]["effective"]["observed_current_launch"]
+    elif defect == "stale":
+        item["heartbeat_stale"] = True
+    elif defect == "wrong-instance":
+        item["instance_id"] = "previous"
+    elif defect == "ambiguous":
+        instances.append(item.copy())
+    else:
+        item["applied"]["effective"]["observed_event_id"] = "other"
+
+    class Connector:
+        async def status(self) -> dict[str, Any]:
+            return response
+
+        async def pull_outbox(self, *, limit: int = 50) -> tuple[dict[str, Any], ...]:
+            return (
+                dict(
+                    event_id=proposal.expected_event_id,
+                    kind="OBSERVED_SPEC_PROPOSAL",
+                    payload=proposal.model_dump(),
+                    payload_digest=canonical_digest(proposal.model_dump()),
+                ),
+            )
+
+        async def acknowledge_outbox(self, event_id: str, ack_state: str) -> None:
+            assert ack_state == "POLICY_REJECTED"
+
+    report = asyncio.run(
+        reconcile_runtime_outbox_once(
+            store_path=path,
+            connector=Connector(),  # type: ignore[arg-type]
+            policy_allows=lambda *_: True,
+            agent_instance_id="agent-1",
+        )
+    )
+    assert report.policy_rejected == 1
+    assert read_runtime_control_store(path).bindings["binding-1"].desired.revision == 1

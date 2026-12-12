@@ -164,9 +164,11 @@ def _public_binding(
     raw_instances = runtime.get("instances") if runtime is not None else None
     if isinstance(raw_instances, list):
         for instance in raw_instances:
-            if not isinstance(instance, dict) or instance.get("lifecycle") in {
-                "EXITED",
-                "RETIRED_FOR_RESTART",
+            if not isinstance(instance, dict) or instance.get("lifecycle") not in {
+                "PROVISIONAL_STARTING",
+                "IDLE",
+                "BUSY",
+                "PENDING_CHANGE",
             }:
                 continue
             active_instances += 1
@@ -205,6 +207,11 @@ def _public_binding(
         applied=tuple(sorted(applied_by_digest.values(), key=lambda item: item.revision)),
         active_instance_count=active_instances,
         activity=activity,
+        channel_delivery=(
+            runtime["channel_delivery"]
+            if runtime and runtime.get("channel_delivery") in ("PENDING", "UNKNOWN")
+            else None
+        ),
         diagnostic_code=diagnostic_code,
     )
 
