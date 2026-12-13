@@ -113,7 +113,12 @@ def test_miniapp_exposes_provider_switch_and_real_balance() -> None:
 
     assert 'id="settingsProviderSelect"' in html
     assert 'id="onboardingProvider"' in html
-    assert '<option value="claude_code">Claude Code / DeepSeek</option>' in html
-    assert "/api/providers/claude_code/accounts" in javascript
+    from ai_account_manager.core.providers import get_provider
+
+    assert "balance" in get_provider("claude_code").actions
+    assert "settings" in get_provider("claude_code").actions
+    assert "quota" not in get_provider("claude_code").actions
+    assert 'apiRequest("/api/providers")' in javascript
+    assert "new Option(p.display_name, p.provider_id)" in javascript
     assert "/balance/refresh" in javascript
     assert "Реальный API-баланс" in javascript

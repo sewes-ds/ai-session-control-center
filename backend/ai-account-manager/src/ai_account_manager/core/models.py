@@ -10,6 +10,8 @@ class ProviderDescriptor:
     launch_supported: bool
     implementation_stage: str
     notes: str
+    actions: tuple[str, ...] = ()
+    agent_aliases: tuple[str, ...] = ()
 
     def to_public_dict(self) -> dict[str, object]:
         return {
@@ -20,4 +22,6 @@ class ProviderDescriptor:
             "launch_supported": self.launch_supported,
             "implementation_stage": self.implementation_stage,
             "notes": self.notes,
+            "actions": self.actions,
+            "agent_aliases": self.agent_aliases,
         }

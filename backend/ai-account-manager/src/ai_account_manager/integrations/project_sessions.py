@@ -166,6 +166,7 @@ def _quota_summary(
         )
         return summary
     bucket = matching[0]
+    summary.usage_note = bucket.usage_note
     summary.bucket_label = bucket.limit_name or bucket.limit_id
     summary.selected_limit_id = bucket.limit_id
     summary.selected_limit_name = bucket.limit_name

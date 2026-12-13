@@ -11,6 +11,8 @@ class ProviderPublic(BaseModel):
     launch_supported: bool
     implementation_stage: str
     notes: str
+    actions: tuple[str, ...]
+    agent_aliases: tuple[str, ...]
 
     @classmethod
     def from_descriptor(cls, descriptor: ProviderDescriptor) -> "ProviderPublic":

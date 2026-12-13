@@ -21,7 +21,7 @@ def test_topic_onboarding_surface_matches_runtime_contract() -> None:
     assert "/api/onboarding/${encodeURIComponent(topicOnboardingToken)}" in javascript
     assert "/api/onboarding/${encodeURIComponent(topicOnboardingToken)}/apply" in javascript
     assert "/api/onboarding/${encodeURIComponent(topicOnboardingToken)}/complete" in javascript
-    assert 'provider: "codex"' in javascript
+    assert 'state.topicOnboarding.selections.provider = elements.onboardingProvider.value' in javascript
 
 
 def test_topic_onboarding_closes_only_after_configured_backend_response() -> None:

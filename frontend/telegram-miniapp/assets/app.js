@@ -41,6 +41,7 @@
   };
 
   const state = {
+    providers: [],
     activeTab: "accounts",
     enrollmentId: null,
     enrollmentPoll: null,
@@ -55,7 +56,7 @@
       project: null,
       step: "edit",
       path: "",
-      selections: { provider: "codex", account: "", model: "", reasoning: "" },
+      selections: { provider: "", account: "", model: "", reasoning: "" },
       unavailable: { account: false, model: false, reasoning: false },
       validation: null,
       busy: false,
@@ -100,7 +101,7 @@
     topicOnboarding: {
       record: null,
       busy: false,
-      selections: { provider: "codex", account: "", model: "", reasoning: "" },
+      selections: { provider: "", account: "", model: "", reasoning: "" },
     },
   };
 
@@ -263,8 +264,8 @@
       work_interrupt_failed: "Не удалось безопасно остановить текущую работу проекта. Настройки не изменены.",
       session_start_failed: "Не удалось применить настройки. Предыдущее состояние восстановлено.",
       apply_failed_rolled_back: "Не удалось применить настройки. Предыдущее состояние восстановлено.",
-      post_apply_runtime_truth_unavailable: "Codex не подтвердил фактические параметры новой сессии. Предыдущее состояние восстановлено.",
-      post_apply_selection_mismatch: "Фактические параметры Codex не совпали с выбранными. Предыдущее состояние восстановлено.",
+      post_apply_runtime_truth_unavailable: "Провайдер не подтвердил фактические параметры новой сессии. Предыдущее состояние восстановлено.",
+      post_apply_selection_mismatch: "Фактические параметры провайдера не совпали с выбранными. Предыдущее состояние восстановлено.",
       apply_failed_rollback_failed: "Применение не удалось, rollback тоже не завершился. Не повторяйте применение; требуется восстановление оператором.",
       runtime_apply_recovery_required: "Runtime требует ручного восстановления. Не повторяйте применение; требуется оператор.",
       settings_apply_rollback_failed: "Runtime восстановлен, но настройки не удалось вернуть. Не повторяйте операцию; требуется оператор.",
@@ -609,6 +610,9 @@
 
   function compactQuota(project) {
     const quota = project.quota || {};
+    if (!supports(projectProvider(project), "quota")) {
+      return '<div class="quota-block quota-compact"><p class="quota-reset">Лимиты недоступны</p></div>';
+    }
     const windows = Array.isArray(quota.windows) ? quota.windows : [];
     if (quota.bucket_kind === "unknown" || !windows.length) {
       const managedAccount = project.runtime_binding_health?.lifecycle_status === "CONFIGURED"
@@ -618,39 +622,81 @@
         return `
           <button class="quota-block quota-compact quota-button" type="button" data-focus-account="${escapeHtml(managedAccount)}">
             <p class="quota-scope">Лимиты аккаунта ${escapeHtml(accountLabel(managedAccount))}</p>
-            <p class="quota-reset">Актуальные значения доступны во вкладке «Аккаунты»</p>
+            <p class="quota-reset">Лимиты недоступны. Проверьте вкладку «Аккаунты».</p>
           </button>`;
       }
       return `<div class="quota-block quota-compact"><p class="quota-reset">${escapeHtml(quota.unavailable_reason || "Лимиты недоступны")}</p></div>`;
     }
     const accountSlug = quota.account_slug || project.account_slug || "";
-    const model = modelDisplayName(quota.model_id, accountSlug);
-    const bucket = quota.bucket_label || quota.selected_limit_name || quota.selected_limit_id || "Codex";
+    const model = modelDisplayName(quota.model_id, accountSlug, projectProvider(project));
+    const bucket = quota.bucket_label || quota.selected_limit_name || quota.selected_limit_id || "Не определён";
     const rows = windows.map((window) => quotaRow(
       window.window_label || window.window_type || "Окно лимита",
       window.remaining_percent,
       window.resets_at,
     ));
-    const sparkNote = quota.bucket_kind === "spark"
-      ? `<div class="quota-explanation"><strong>Отдельный лимит модели Spark</strong><p class="quota-reset">Используется только моделями Spark.</p></div>`
+    const usageNote = quota.usage_note
+      ? `<div class="quota-explanation">${escapeHtml(quota.usage_note)}</div>`
       : "";
     return `
       <button class="quota-block quota-compact quota-button" type="button" data-focus-account="${escapeHtml(accountSlug)}" ${accountSlug ? "" : "disabled"}>
         <p class="quota-scope">Общий лимит аккаунта ${escapeHtml(accountLabel(accountSlug))} и модели, не личный лимит проекта</p>
         <p class="quota-bucket-label">Модель: ${escapeHtml(model)} · Бакет: ${escapeHtml(bucket)}</p>
         ${rows.join("")}
-        ${sparkNote}
+        ${usageNote}
       </button>`;
   }
 
+  function providerInfo(id) {
+    return state.providers.find((item) => item.provider_id === id || item.agent_aliases?.includes(id));
+  }
+
+  function supports(id, action) {
+    return providerInfo(id)?.actions?.includes(action) === true;
+  }
+
+  function projectProvider(project) {
+    const id = project.runtime_binding_health?.desired?.provider || project.provider_id || project.agent;
+    return providerInfo(id)?.provider_id || "";
+  }
+
+  function providerForAction(action, slug = null) {
+    const matches = state.providers.filter((item) => supports(item.provider_id, action)
+      && (!slug || state.accounts.some((account) => account.account_slug === slug
+        && account.provider_id === item.provider_id)));
+    if (matches.length !== 1) throw new Error("Провайдер действия не определён");
+    return encodeURIComponent(matches[0].provider_id);
+  }
+
+  async function discoverAccounts() {
+    const providers = await apiRequest("/api/providers");
+    state.providers = providers.filter((p) => p.actions?.includes("accounts"));
+    const configurable = state.providers.filter((p) => supports(p.provider_id, "settings"));
+    for (const select of [elements.settingsProviderSelect, elements.onboardingProvider]) {
+      const current = select.value;
+      select.replaceChildren(...configurable.map((p) => new Option(p.display_name, p.provider_id)));
+      if (configurable.some((p) => p.provider_id === current)) select.value = current;
+    }
+    state.topicOnboarding.selections.provider = elements.onboardingProvider.value;
+    elements.addAccountButton.hidden = !state.providers.some((p) => supports(p.provider_id, "enrollment"));
+    const results = await Promise.allSettled(state.providers.map(async (p) => {
+      const data = await apiRequest(`/api/providers/${encodeURIComponent(p.provider_id)}/accounts`);
+      if (data.provider_id !== p.provider_id) throw new Error("Источник аккаунтов не совпадает");
+      return data.accounts.map((account) => ({ ...account, provider_id: p.provider_id }));
+    }));
+    const failed = results.filter((r) => r.status === "rejected");
+    if (failed.length && failed.length === results.length) throw failed[0].reason;
+    if (failed.length) setNotice(elements.accountsStatus, "Часть аккаунтов недоступна.", "warning");
+    return results.flatMap((r) => r.status === "fulfilled" ? r.value : []);
+  }
+
   function authorizedAccounts(provider = null) {
-    return state.accounts.filter((account) => {
-      const accountProvider = account.provider_id || "codex";
-      const ready = accountProvider === "claude_code"
-        ? account.auth_ready === true
-        : account.has_auth_json === true && account.status === "readable";
-      return ready && (!provider || accountProvider === provider);
-    });
+    return state.accounts.filter((account) => account.auth_ready === true
+      && (!provider || account.provider_id === provider));
+  }
+
+  function accountsForAction(action) {
+    return authorizedAccounts().filter((account) => supports(account.provider_id, action));
   }
 
   function accountLabel(accountSlug, provider = null) {
@@ -660,24 +706,11 @@
     return account?.label || account?.account_slug || accountSlug || "Не выбрано";
   }
 
-  function modelDisplayName(modelId, accountSlug) {
+  function modelDisplayName(modelId, accountSlug, provider) {
     if (!modelId) return "—";
-    const snapshots = [
-      currentCapabilities("codex", accountSlug),
-      ...state.capabilityCache.values(),
-    ].filter(Boolean);
-    for (const snapshot of snapshots) {
-      const model = modelsFromCapabilities(snapshot).find((item) => item.model_id === modelId);
-      if (model?.display_name) return model.display_name;
-    }
-    const gptMatch = /^gpt-(\d+(?:\.\d+)*)(?:-(.+))?$/.exec(modelId);
-    if (!gptMatch) return modelId;
-    const suffix = (gptMatch[2] || "")
-      .split("-")
-      .filter(Boolean)
-      .map((part) => part[0].toUpperCase() + part.slice(1))
-      .join(" ");
-    return `GPT-${gptMatch[1]}${suffix ? ` ${suffix}` : ""}`;
+    const snapshot = currentCapabilities(provider, accountSlug);
+    const model = snapshot && modelsFromCapabilities(snapshot).find((item) => item.model_id === modelId);
+    return model?.display_name || modelId;
   }
 
   function mergeProjectView() {
@@ -740,7 +773,7 @@
   }
 
   function renderSettingsBlock(project) {
-    if (project.agent !== "codex") {
+    if (!supports(projectProvider(project), "settings")) {
       return `
         <section class="launch-settings" aria-label="Настройки запуска">
           <div class="launch-settings-header">
@@ -752,7 +785,7 @@
     if (project.tmux_session_running) {
       const current = project.runtime_selection_status === "current";
       const currentModel = current
-        ? modelDisplayName(project.current_model, project.current_account_profile)
+        ? modelDisplayName(project.current_model, project.current_account_profile, projectProvider(project))
         : "Текущая модель не определена";
       const currentReasoning = current && project.current_reasoning_effort
         ? (effortLabels[project.current_reasoning_effort] || project.current_reasoning_effort)
@@ -761,13 +794,13 @@
         && !project.desired_is_applied;
       const pendingModel = modelDisplayName(
         project.model,
-        project.account_profile || project.account_slug,
+        project.account_profile || project.account_slug, projectProvider(project),
       );
       const pendingReasoning = project.reasoning_effort
         ? (effortLabels[project.reasoning_effort] || project.reasoning_effort)
         : "—";
       return `
-        <section class="launch-settings" aria-label="Текущие параметры Codex">
+        <section class="launch-settings" aria-label="Текущие параметры провайдера">
           <div class="launch-settings-header">
             <h4>Текущие параметры</h4>
           </div>
@@ -783,12 +816,12 @@
             </dl>` : ""}
         </section>`;
     }
-    const nextModel = modelDisplayName(project.model, project.account_profile || project.account_slug);
+    const nextModel = modelDisplayName(project.model, project.account_profile || project.account_slug, projectProvider(project));
     const nextReasoning = project.reasoning_effort
       ? (effortLabels[project.reasoning_effort] || project.reasoning_effort)
       : "—";
     return `
-      <section class="launch-settings" aria-label="Параметры следующего запуска Codex">
+      <section class="launch-settings" aria-label="Параметры следующего запуска">
         <div class="launch-settings-header">
           <h4>При следующем запуске</h4>
         </div>
@@ -818,7 +851,13 @@
   }
 
   function deliveryPill(project) {
-    const delivery = project.runtime_binding_health?.channel_delivery;
+    const health = project.runtime_binding_health;
+    const delivery = health?.channel_delivery;
+    if (["FOLLOWUP", "FOLLOWUP_OVERDUE"].includes(health?.channel_delivery_reason)) {
+      const age = health.channel_delivery_age_seconds;
+      const label = delivery === "UNKNOWN" ? "Уточнение не подтверждено" : "Ждём подтверждения уточнения";
+      return statusPill(label + (Number.isInteger(age) ? ` · ${age} с` : ""), delivery === "UNKNOWN" ? "danger" : "warning");
+    }
     if (delivery === "UNKNOWN") return statusPill("Доставка не подтверждена", "danger");
     if (delivery === "PENDING") return statusPill("Ожидается подтверждение ввода", "warning");
     return "";
@@ -836,7 +875,7 @@
       UNCONFIGURED: ["Runtime не настроен", "warning"],
       ARCHIVED: ["Runtime в архиве", "neutral"],
       RUNTIME_UNAVAILABLE: ["Runtime недоступен", "danger"],
-      UNSUPPORTED_CODEX_SUBPROCESS: ["Codex subprocess запрещён", "danger"],
+      UNSUPPORTED_CODEX_SUBPROCESS: ["Режим запуска запрещён", "danger"],
       CONFIG_DRIFT: ["Расхождение конфигурации", "danger"],
       CORRELATION_MISMATCH: ["Ошибка привязки Runtime", "danger"],
       AMBIGUOUS: ["Неоднозначная привязка", "danger"],
@@ -860,17 +899,21 @@
     const agent = unconfigured && project.agent === "unknown"
       ? "Не выбран"
       : project.agent
-        ? project.agent[0].toUpperCase() + project.agent.slice(1)
+        ? providerInfo(projectProvider(project))?.display_name || project.agent
         : "Не определён";
     const quota = project.quota || {};
-    const sessionLabel = project.runtime_binding_health?.lifecycle_status === "CONFIGURED"
+    const observationMissing = project.runtime_binding_health?.activity === "UNKNOWN";
+    const lastObserved = project.runtime_binding_health?.last_observed_at;
+    const sessionLabel = observationMissing
+      ? (lastObserved ? `Состояние неизвестно. Последняя проверка ${formatLocalDateTime(new Date(lastObserved * 1000).toISOString())}` : "Состояние неизвестно")
+      : project.runtime_binding_health?.lifecycle_status === "CONFIGURED"
       ? running ? "Активна (Runtime V1)" : "Не запущена"
       : project.tmux_session_name || "Не создана";
-    const canConfigure = project.runtime_binding_health?.lifecycle_status === "CONFIGURED"
-      || unconfigured
-      || (Boolean(project.project_path) && authorizedAccounts().length > 0);
+    const canConfigure = unconfigured || (supports(projectProvider(project), "settings")
+      && (project.runtime_binding_health?.lifecycle_status === "CONFIGURED"
+        || (Boolean(project.project_path) && authorizedAccounts().length > 0)));
     const configureTitle = canConfigure ? "" : "Нужен путь проекта и хотя бы один готовый аккаунт ИИ";
-    const canArchive = Boolean(project.archive_available) && !running;
+    const canArchive = Boolean(project.archive_available) && !running && !observationMissing;
     const archiveTitle = canArchive ? "" : (project.archive_unavailable_reason || "Архивирование требует подтверждённой остановленной идентичности проекта");
     const key = projectKey(project);
     const missingLabels = {
@@ -1105,7 +1148,7 @@
   }
 
   function authStatusText(account, authStatus, quotaSnapshot) {
-    if (!account.has_auth_json || account.status === "missing_auth") return ["Не авторизован", "danger"];
+    if (!account.auth_ready) return ["Не авторизован", "danger"];
     if (quotaSnapshot?.status === "ok") return ["Авторизация готова", "success"];
     if (!authStatus) return ["Авторизация не проверена", "warning"];
     if (authStatus.status === "ready") return ["Авторизация готова", "success"];
@@ -1115,12 +1158,6 @@
 
   function quotaWindow(snapshot, id) {
     return snapshot?.windows?.find((item) => item.window_id === id) || null;
-  }
-
-  function isSparkQuotaBucket(bucket) {
-    const exactIds = new Set(["codex_spark", "gpt-5.3-codex-spark"]);
-    const exactNames = new Set(["GPT-5.3-Codex-Spark"]);
-    return exactIds.has(bucket?.limit_id) || exactNames.has(bucket?.limit_name);
   }
 
   function quotaFreshnessPresentation(quotaSnapshot, freshness) {
@@ -1196,11 +1233,8 @@
           reached: bucket.rate_limit_reached_type || "",
         }));
       }
-      if (isSparkQuotaBucket(bucket)) {
-        rows.push(`<div class="quota-explanation">
-          <strong>Отдельный лимит модели Spark</strong>
-          <p class="quota-reset">Используется при выборе модели GPT-5.3-Codex-Spark.</p>
-        </div>`);
+      if (bucket.usage_note) {
+        rows.push(`<div class="quota-explanation">${escapeHtml(bucket.usage_note)}</div>`);
       }
     }
     if (!rows.length) {
@@ -1351,7 +1385,7 @@
         <div class="card-body">
           <div class="card-header">
             <div>
-              <p class="eyebrow">Codex</p>
+              <p class="eyebrow">${escapeHtml(providerInfo(account.provider_id)?.display_name)}</p>
               <h3 class="card-title">${escapeHtml(account.label || account.account_slug)}</h3>
               <p class="card-subtitle">${escapeHtml(account.account_slug)}</p>
             </div>
@@ -1362,12 +1396,12 @@
           ${resetCreditsBlock(account.account_slug, quotaSnapshot, freshness)}
         </div>
         <div class="card-actions">
-          <button class="button button-secondary" type="button" data-refresh-quota="${escapeHtml(account.account_slug)}" ${account.has_auth_json && !quotaRefreshPending ? "" : "disabled"}>Обновить лимиты</button>
+          <button class="button button-secondary" type="button" data-refresh-quota="${escapeHtml(account.account_slug)}" ${account.auth_ready && supports(account.provider_id, "quota") && !quotaRefreshPending ? "" : "disabled"}>Обновить лимиты</button>
         </div>
       </article>`;
   }
 
-  function deepSeekAccountCard(account, balance) {
+  function balanceAccountCard(account, balance) {
     const ready = account.auth_ready === true;
     const rows = (balance?.balance_infos || []).map((item) => `
       <div class="quota-row">
@@ -1384,7 +1418,7 @@
         <div class="card-body">
           <div class="card-header">
             <div>
-              <p class="eyebrow">Claude Code / DeepSeek</p>
+              <p class="eyebrow">${escapeHtml(providerInfo(account.provider_id)?.display_name)}</p>
               <h3 class="card-title">${escapeHtml(account.label || account.account_slug)}</h3>
               <p class="card-subtitle">${escapeHtml(account.account_slug)}</p>
             </div>
@@ -1393,7 +1427,7 @@
           <section class="quota-section quota-block">
             <div class="quota-section-heading"><h4>Реальный API-баланс</h4></div>
             <p class="quota-freshness-copy">${escapeHtml(fetched)}</p>
-            ${rows || '<p class="quota-reset">Нажмите «Обновить баланс» для запроса к DeepSeek.</p>'}
+            ${rows || '<p class="quota-reset">Нажмите «Обновить баланс».</p>'}
           </section>
         </div>
         <div class="card-actions">
@@ -1402,21 +1436,21 @@
       </article>`;
   }
 
-  async function refreshDeepSeekBalance(accountSlug, button) {
+  async function refreshAccountBalance(accountSlug, button) {
     button.disabled = true;
     const original = button.textContent;
     button.textContent = "Обновление…";
     try {
       const balance = await apiRequest(
-        `/api/providers/claude_code/accounts/${encodeURIComponent(accountSlug)}/balance/refresh`,
+        `/api/providers/${providerForAction("balance", accountSlug)}/accounts/${encodeURIComponent(accountSlug)}/balance/refresh`,
         { method: "POST" },
       );
-      const key = `claude_code:${accountSlug}`;
+      const key = `${providerForAction("balance", accountSlug)}:${accountSlug}`;
       state.accountDetails.set(key, { ...(state.accountDetails.get(key) || {}), balance });
       renderAccountCards();
-      setNotice(elements.accountsStatus, "Баланс DeepSeek обновлён из API.", "success");
+      setNotice(elements.accountsStatus, "Баланс обновлён из API.", "success");
     } catch (error) {
-      setNotice(elements.accountsStatus, `Не удалось обновить баланс DeepSeek: ${error.message}`, "error");
+      setNotice(elements.accountsStatus, `Не удалось обновить баланс: ${error.message}`, "error");
     } finally {
       button.disabled = false;
       button.textContent = original;
@@ -1450,9 +1484,9 @@
   }
 
   async function loadAccountDetails(account) {
-    if (account.provider_id === "claude_code") {
+    if (supports(account.provider_id, "balance")) {
       const balanceResult = await Promise.allSettled([
-        apiRequest(`/api/providers/claude_code/accounts/${encodeURIComponent(account.account_slug)}/balance`),
+        apiRequest(`/api/providers/${encodeURIComponent(account.provider_id)}/accounts/${encodeURIComponent(account.account_slug)}/balance`),
       ]);
       return {
         account,
@@ -1460,9 +1494,10 @@
         balance: balanceResult[0].status === "fulfilled" ? balanceResult[0].value : null,
       };
     }
+    if (!supports(account.provider_id, "quota")) return { account, quota: null, auth: null };
     const [authResult, quotaResult] = await Promise.allSettled([
-      apiRequest(`/api/providers/codex/accounts/${encodeURIComponent(account.account_slug)}/auth-status`),
-      apiRequest(`/api/providers/codex/accounts/${encodeURIComponent(account.account_slug)}/quota`),
+      supports(account.provider_id, "auth_status") ? apiRequest(`/api/providers/${encodeURIComponent(account.provider_id)}/accounts/${encodeURIComponent(account.account_slug)}/auth-status`) : null,
+      apiRequest(`/api/providers/${encodeURIComponent(account.provider_id)}/accounts/${encodeURIComponent(account.account_slug)}/quota`),
     ]);
     return {
       account,
@@ -1473,8 +1508,8 @@
 
   function storeAccountDetails(details) {
     for (const detail of details) {
-      const key = detail.account.provider_id === "claude_code"
-        ? `claude_code:${detail.account.account_slug}`
+      const key = supports(detail.account.provider_id, "balance")
+        ? `${detail.account.provider_id}:${detail.account.account_slug}`
         : detail.account.account_slug;
       state.accountDetails.set(key, {
         auth: detail.auth,
@@ -1488,12 +1523,12 @@
     state.resetCreditActions.clear();
     state.resetCreditActionCounter = 0;
     elements.accountsList.innerHTML = state.accounts.map((account) => {
-      const key = account.provider_id === "claude_code"
-        ? `claude_code:${account.account_slug}`
+      const key = supports(account.provider_id, "balance")
+        ? `${account.provider_id}:${account.account_slug}`
         : account.account_slug;
       const detail = state.accountDetails.get(key) || {};
-      return account.provider_id === "claude_code"
-        ? deepSeekAccountCard(account, detail.balance || null)
+      return supports(account.provider_id, "balance")
+        ? balanceAccountCard(account, detail.balance || null)
         : accountCard(account, detail.auth || null, detail.quota || null);
     }).join("");
   }
@@ -1522,7 +1557,7 @@
   }
 
   async function loadCachedQuotaForAccount(accountSlug) {
-    const quota = await apiRequest(`/api/providers/codex/accounts/${encodeURIComponent(accountSlug)}/quota`);
+    const quota = await apiRequest(`/api/providers/${providerForAction("quota", accountSlug)}/accounts/${encodeURIComponent(accountSlug)}/quota`);
     applyAccountQuotaSnapshot(accountSlug, quota, quota?.status === "ok" ? "fresh" : "unavailable");
     return quota;
   }
@@ -1532,27 +1567,15 @@
     setNotice(elements.accountsStatus, "");
     renderSkeleton(elements.accountsList, 1);
     try {
-      const [codexResponse, claudeResponse] = await Promise.all([
-        apiRequest("/api/providers/codex/accounts"),
-        apiRequest("/api/providers/claude_code/accounts").catch(() => ({ accounts: [] })),
-      ]);
-      const codexAccounts = (codexResponse.accounts || []).map((account) => ({
-        ...account,
-        provider_id: "codex",
-      }));
-      const claudeAccounts = (claudeResponse.accounts || []).map((account) => ({
-        ...account,
-        provider_id: "claude_code",
-      }));
-      state.accounts = [...codexAccounts, ...claudeAccounts];
+      state.accounts = await discoverAccounts();
       if (initialQuotaRefresh) {
-        for (const account of authorizedAccounts("codex")) {
+        for (const account of accountsForAction("quota")) {
           setQuotaFreshness(account.account_slug, "pending");
         }
       }
       if (!state.accounts.length) {
         state.accountDetails.clear();
-        renderEmpty(elements.accountsList, "Аккаунтов пока нет", "Добавьте первый аккаунт через штатную авторизацию Codex.");
+        renderEmpty(elements.accountsList, "Аккаунтов пока нет", "Добавьте первый аккаунт через штатную авторизацию.");
         renderProjects();
         return true;
       }
@@ -1579,7 +1602,7 @@
   }
 
   function quotaRefreshPath(accountSlug) {
-    return `/api/providers/codex/accounts/${encodeURIComponent(accountSlug)}/quota/refresh`;
+    return `/api/providers/${providerForAction("quota", accountSlug)}/accounts/${encodeURIComponent(accountSlug)}/quota/refresh`;
   }
 
   function updateRefreshButtonContext() {
@@ -1607,7 +1630,7 @@
   }
 
   async function refreshInitialAccountQuotas(generation) {
-    const selected = authorizedAccounts("codex");
+    const selected = accountsForAction("quota");
     try {
       await runBoundedWorkers(selected, async (account) => {
         if (state.authStatus !== "ready" || state.authReadyGeneration !== generation) return;
@@ -1627,14 +1650,14 @@
           renderAccountCards();
         }
       }, 2);
-      await runBoundedWorkers(authorizedAccounts("claude_code"), async (account) => {
+      await runBoundedWorkers(accountsForAction("balance"), async (account) => {
         if (state.authStatus !== "ready" || state.authReadyGeneration !== generation) return;
         try {
           const balance = await apiRequest(
-            `/api/providers/claude_code/accounts/${encodeURIComponent(account.account_slug)}/balance/refresh`,
+            `/api/providers/${encodeURIComponent(account.provider_id)}/accounts/${encodeURIComponent(account.account_slug)}/balance/refresh`,
             { method: "POST" },
           );
-          const key = `claude_code:${account.account_slug}`;
+          const key = `${account.provider_id}:${account.account_slug}`;
           state.accountDetails.set(key, { ...(state.accountDetails.get(key) || {}), balance });
           renderAccountCards();
         } catch (_error) {
@@ -1658,7 +1681,7 @@
     try {
       const discovered = await loadAccounts();
       if (!discovered) return;
-      const selected = authorizedAccounts("codex");
+      const selected = accountsForAction("quota");
       let successCount = 0;
       const failures = [];
       for (const account of selected) {
@@ -1681,13 +1704,13 @@
           failures.push(`${account.label || account.account_slug}: ${boundedRefreshError(error)}`);
         }
       }, 2);
-      await runBoundedWorkers(authorizedAccounts("claude_code"), async (account) => {
+      await runBoundedWorkers(accountsForAction("balance"), async (account) => {
         try {
           const balance = await apiRequest(
-            `/api/providers/claude_code/accounts/${encodeURIComponent(account.account_slug)}/balance/refresh`,
+            `/api/providers/${encodeURIComponent(account.provider_id)}/accounts/${encodeURIComponent(account.account_slug)}/balance/refresh`,
             { method: "POST" },
           );
-          const key = `claude_code:${account.account_slug}`;
+          const key = `${account.provider_id}:${account.account_slug}`;
           state.accountDetails.set(key, { ...(state.accountDetails.get(key) || {}), balance });
           successCount += 1;
           renderAccountCards();
@@ -1803,7 +1826,7 @@
     elements.confirmResetCreditButton.disabled = true;
     setNotice(elements.resetCreditError, "");
     try {
-      const response = await apiRequest(`/api/providers/codex/accounts/${encodeURIComponent(accountSlug)}/rate-limit-reset-credits/consume`, {
+      const response = await apiRequest(`/api/providers/${providerForAction("quota", accountSlug)}/accounts/${encodeURIComponent(accountSlug)}/rate-limit-reset-credits/consume`, {
         method: "POST",
         body: JSON.stringify({
           idempotency_key: state.resetDialog.idempotencyKey,
@@ -1842,7 +1865,7 @@
     return Boolean(
       project?.project_id
       && project.inventory_identity_kind
-      && (!archived || (project.archive_available && !project.tmux_session_running))
+      && (!archived || (project.archive_available && project.runtime_binding_health?.activity !== "UNKNOWN" && !project.tmux_session_running))
     );
   }
 
@@ -2221,10 +2244,9 @@
   async function loadTopicOnboarding() {
     setTopicOnboardingBusy(true);
     setNotice(elements.onboardingError, "");
-    const [recordResult, codexAccountsResult, claudeAccountsResult, projectsResult] = await Promise.allSettled([
+    const [recordResult, accountsResult, projectsResult] = await Promise.allSettled([
       apiRequest(`/api/onboarding/${encodeURIComponent(topicOnboardingToken)}`),
-      apiRequest("/api/providers/codex/accounts"),
-      apiRequest("/api/providers/claude_code/accounts"),
+      discoverAccounts(),
       apiRequest("/api/sessions/projects"),
     ]);
     try {
@@ -2243,18 +2265,8 @@
         }
         return;
       }
-      if (codexAccountsResult.status === "rejected") throw codexAccountsResult.reason;
-      const codexAccounts = (codexAccountsResult.value.accounts || []).map((account) => ({
-        ...account,
-        provider_id: "codex",
-      }));
-      const claudeAccounts = claudeAccountsResult.status === "fulfilled"
-        ? (claudeAccountsResult.value.accounts || []).map((account) => ({
-          ...account,
-          provider_id: "claude_code",
-        }))
-        : [];
-      state.accounts = [...codexAccounts, ...claudeAccounts];
+      if (accountsResult.status === "rejected") throw accountsResult.reason;
+      state.accounts = accountsResult.value;
       renderTopicOnboardingAccounts();
       if (projectsResult.status === "fulfilled") {
         renderTopicOnboardingProjectPaths(projectsResult.value.projects || []);
@@ -2472,7 +2484,7 @@
     state.settingsDialog.unavailable = { account: false, model: false, reasoning: false };
     const selectedProvider = managedBinding
       ? project.runtime_binding_health.desired.provider
-      : project.provider_id || (project.agent === "claude" ? "claude_code" : project.agent) || "codex";
+      : projectProvider(project) || elements.settingsProviderSelect.value;
     state.settingsDialog.selections = {
       provider: selectedProvider,
       account: managedBinding
@@ -2569,7 +2581,7 @@
     const project = state.settingsDialog.project;
     const rows = [
       ["Проект", project.topic_name || project.project_path],
-      ["ИИ / harness", state.settingsDialog.selections.provider === "claude_code" ? "Claude Code / DeepSeek" : "Codex"],
+      ["ИИ / harness", providerInfo(state.settingsDialog.selections.provider)?.display_name || "—"],
       ["Аккаунт", accountLabel(
         state.settingsDialog.selections.account,
         state.settingsDialog.selections.provider,
@@ -2820,7 +2832,7 @@
     elements.startEnrollmentButton.disabled = true;
     elements.startEnrollmentButton.textContent = "Запуск…";
     try {
-      const enrollment = await apiRequest("/api/providers/codex/account-enrollments", {
+      const enrollment = await apiRequest(`/api/providers/${providerForAction("enrollment")}/account-enrollments`, {
         method: "POST",
         body: JSON.stringify({ account_slug: accountSlug, label: label || null }),
       });
@@ -2842,7 +2854,7 @@
     elements.enrollmentLink.href = enrollment.verification_url || "#";
     elements.enrollmentLink.classList.toggle("is-hidden", !enrollment.verification_url);
     const statusMap = {
-      starting: "Запускаем штатную авторизацию Codex…",
+      starting: "Запускаем штатную авторизацию…",
       waiting_for_user: "Ожидаем завершения авторизации…",
       completed: "Аккаунт успешно добавлен.",
       failed: "Авторизация завершилась ошибкой.",
@@ -2861,7 +2873,7 @@
   async function pollEnrollment() {
     if (!state.enrollmentId) return;
     try {
-      const enrollment = await apiRequest(`/api/providers/codex/account-enrollments/${encodeURIComponent(state.enrollmentId)}`);
+      const enrollment = await apiRequest(`/api/providers/${providerForAction("enrollment")}/account-enrollments/${encodeURIComponent(state.enrollmentId)}`);
       renderEnrollment(enrollment);
       if (["completed", "failed", "cancelled", "expired"].includes(enrollment.status)) {
         state.enrollmentId = null;
@@ -2887,7 +2899,7 @@
     const enrollmentId = state.enrollmentId;
     state.enrollmentId = null;
     try {
-      await apiRequest(`/api/providers/codex/account-enrollments/${encodeURIComponent(enrollmentId)}`, { method: "DELETE" });
+      await apiRequest(`/api/providers/${providerForAction("enrollment")}/account-enrollments/${encodeURIComponent(enrollmentId)}`, { method: "DELETE" });
     } catch (error) {
       if (showError) setNotice(elements.accountEnrollError, error.message, "error");
     }
@@ -3115,7 +3127,7 @@
     const button = event.target.closest("[data-refresh-quota]");
     if (button) refreshQuota(button.dataset.refreshQuota, button);
     const balanceButton = event.target.closest("[data-refresh-balance]");
-    if (balanceButton) refreshDeepSeekBalance(balanceButton.dataset.refreshBalance, balanceButton);
+    if (balanceButton) refreshAccountBalance(balanceButton.dataset.refreshBalance, balanceButton);
     const reset = event.target.closest("[data-reset-credit-action]");
     if (reset) openResetCreditDialog(reset);
   });

@@ -8,7 +8,7 @@
   <title>Центр управления сессиями</title>
   <link rel="stylesheet" href="./assets/app.css?v=cus-runtime-onboarding-v1">
   <script src="https://telegram.org/js/telegram-web-app.js?63"></script>
-  <script defer src="./assets/app.js?v=cus-runtime-binding-v2"></script>
+  <script defer src="./assets/app.js?v=cus-runtime-binding-v3"></script>
 </head>
 <body>
   <main id="topicOnboarding" class="onboarding-shell is-hidden" aria-labelledby="topicOnboardingTitle">
@@ -40,8 +40,6 @@
       <label class="field">
         <span>ИИ / harness</span>
         <select id="onboardingProvider">
-          <option value="codex">Codex</option>
-          <option value="claude_code">Claude Code / DeepSeek</option>
         </select>
       </label>
 
@@ -132,11 +130,11 @@
       <div id="accountCreateStep">
         <p class="eyebrow">Провайдер запуска</p>
         <h2 id="accountDialogTitle">Добавить аккаунт</h2>
-        <p class="dialog-copy">ЦУС создаст профиль и запустит штатную авторизацию Codex. Пароль OpenAI не вводится и не хранится.</p>
+        <p class="dialog-copy">ЦУС создаст профиль и запустит штатную авторизацию. Пароль не вводится и не хранится.</p>
 
         <label class="field">
           <span>Код аккаунта</span>
-          <input id="accountSlugInput" type="text" inputmode="latin" autocomplete="off" placeholder="codex_b" maxlength="64">
+          <input id="accountSlugInput" type="text" inputmode="latin" autocomplete="off" placeholder="account_b" maxlength="64">
           <small>Латинские буквы, цифры, дефис и подчёркивание.</small>
         </label>
 
@@ -156,7 +154,7 @@
 
       <div id="accountEnrollStep" class="is-hidden">
         <p class="eyebrow">Штатная авторизация</p>
-        <h2>Войдите в Codex</h2>
+        <h2>Войдите в аккаунт</h2>
         <p class="dialog-copy">Откройте официальный адрес и введите одноразовый код. ЦУС не получает пароль.</p>
 
         <div class="auth-code-card">
@@ -185,7 +183,7 @@
 
   <div id="resetCreditDialog" class="dialog-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="resetCreditDialogTitle">
     <section class="dialog-card">
-      <p class="eyebrow">Codex</p>
+      <p class="eyebrow">Аккаунт</p>
       <h2 id="resetCreditDialogTitle">Использовать сохранённый сброс</h2>
       <div id="resetCreditSummary" class="confirmation-copy"></div>
       <div id="resetCreditError" class="notice notice-error is-hidden" role="alert"></div>
@@ -213,7 +211,7 @@
   <div id="projectSettingsDialog" class="dialog-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="projectSettingsDialogTitle">
     <section class="dialog-card">
       <div id="settingsEditStep" class="is-hidden">
-        <p class="eyebrow">Codex</p>
+        <p class="eyebrow">Аккаунт</p>
         <h2 id="projectSettingsDialogTitle">Настроить запуск</h2>
 
         <div class="settings-summary">
@@ -234,8 +232,6 @@
         <label class="field">
           <span>ИИ / harness</span>
           <select id="settingsProviderSelect">
-            <option value="codex">Codex</option>
-            <option value="claude_code">Claude Code / DeepSeek</option>
           </select>
         </label>
 

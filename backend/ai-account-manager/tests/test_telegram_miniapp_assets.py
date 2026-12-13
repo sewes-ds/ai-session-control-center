@@ -51,8 +51,8 @@ def test_native_enrollment_has_no_password_field() -> None:
     javascript = (MINIAPP / "assets" / "app.js").read_text(encoding="utf-8")
 
     assert 'type="password"' not in html
-    assert "Пароль OpenAI не вводится" in html
-    assert "/api/providers/codex/account-enrollments" in javascript
+    assert "Пароль не вводится" in html
+    assert "/account-enrollments" in javascript
 
 
 def test_project_runtime_settings_ui_uses_binding_api_only() -> None:
@@ -224,7 +224,7 @@ def test_cache_busting_query_is_deterministic() -> None:
     html = (MINIAPP / "index.html").read_text(encoding="utf-8")
 
     assert "./assets/app.css?v=cus-runtime-onboarding-v1" in html
-    assert "./assets/app.js?v=cus-runtime-binding-v2" in html
+    assert "./assets/app.js?v=cus-runtime-binding-v3" in html
     assert "?v=" in html
     assert "Date.now()" not in html
 
@@ -313,7 +313,7 @@ def test_contextual_top_refresh_is_bounded_and_non_destructive() -> None:
     current = _javascript_function(javascript, "refreshCurrentTab")
     per_account = _javascript_function(javascript, "refreshQuota")
 
-    assert 'account.has_auth_json === true && account.status === "readable"' in javascript
+    assert 'account.auth_ready === true' in javascript
     assert "runBoundedWorkers(selected" in accounts
     assert "Math.min(concurrency, items.length)" in bounded
     assert "Promise.all(Array.from" in bounded
@@ -380,23 +380,16 @@ def test_refresh_button_labels_follow_active_tab() -> None:
     assert "elements.refreshButton.title = label" in updater
 
 
-def test_spark_copy_is_only_added_for_exact_identifiers() -> None:
-    javascript = (MINIAPP / "assets" / "app.js").read_text(encoding="utf-8")
-    predicate = _javascript_function(javascript, "isSparkQuotaBucket")
-    quota_block = _javascript_function(javascript, "accountQuotaBlock")
+def test_quota_copy_is_provided_only_by_the_adapter() -> None:
+    from ai_account_manager.schemas.codex import CodexQuotaBucket
 
-    assert '"codex_spark"' in predicate
-    assert '"gpt-5.3-codex-spark"' in predicate
-    assert '"GPT-5.3-Codex-Spark"' in predicate
-    assert "includes(" not in predicate
-    assert "indexOf(" not in predicate
-    assert "isSparkQuotaBucket(bucket)" in quota_block
-    assert "Отдельный лимит модели Spark" in quota_block
-    assert "Используется при выборе модели GPT-5.3-Codex-Spark." in quota_block
-    compact = _javascript_function(javascript, "compactQuota")
-    assert "quota.bucket_kind" in compact
-    assert "windows.map" in compact
-    assert compact.count("Отдельный лимит модели Spark") == 1
+    javascript = (MINIAPP / "assets" / "app.js").read_text(encoding="utf-8")
+    assert "spark" not in javascript.lower()
+    assert "escapeHtml(bucket.usage_note)" in javascript
+    assert "escapeHtml(quota.usage_note)" in javascript
+    assert CodexQuotaBucket(limit_id="codex_spark").usage_note
+    assert CodexQuotaBucket(limit_name="GPT-5.3-Codex-Spark").usage_note
+    assert not CodexQuotaBucket(limit_id="other_spark").usage_note
 
 
 def test_activity_timestamps_are_rendered_only_for_matching_status() -> None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -124,6 +125,10 @@ def _runtime_bindings(
     return indexed
 
 
+# Observation timestamps are local to this process. Never infer activity from cache.
+_last_observed: dict[tuple[str, str, int, int], float] = {}
+
+
 def _public_binding(
     binding: RuntimeBindingRecord,
     *,
@@ -158,6 +163,13 @@ def _public_binding(
             diagnostic_code = "RUNTIME_HEALTH_INVALID"
 
     runtime_desired = _revision(runtime.get("desired")) if runtime is not None else None
+    if health in {"RUNTIME_HEALTHY", "PENDING_CHANGE"} and (
+        runtime_desired is None or runtime_desired.generation_id != desired.generation_id
+        or runtime_desired.revision != desired.revision
+        or runtime_desired.spec_digest != desired.spec_digest
+    ):
+        health = "OUT_OF_SYNC"
+        diagnostic_code = "RUNTIME_DESIRED_MISMATCH"
     active_instances = 0
     active_lifecycles: list[str] = []
     applied_by_digest: dict[str, RuntimeAppliedPublic] = {}
@@ -181,7 +193,22 @@ def _public_binding(
     management_mode = runtime.get("management_mode") if runtime is not None else None
     if not isinstance(management_mode, str):
         management_mode = None
-    if active_instances == 0:
+    key = (binding.agent_instance_id, binding.binding_id, binding.chat_id, binding.thread_id)
+    observed = runtime_available and isinstance(raw_instances, list) and all(
+        isinstance(item, dict) and item.get("lifecycle") in (
+            "IDLE", "BUSY", "PENDING_CHANGE", "PROVISIONAL_STARTING", "EXITED",
+            "RETIRED_FOR_RESTART", "START_FAILED",
+        ) and item.get("heartbeat_stale") is not True
+        for item in raw_instances
+    )
+    if observed:
+        _last_observed[key] = time.time()
+    if not observed:
+        activity = "UNKNOWN"
+        if health == "RUNTIME_HEALTHY":
+            health = "OUT_OF_SYNC"
+            diagnostic_code = "RUNTIME_OBSERVATION_MISSING"
+    elif active_instances == 0:
         activity = "STOPPED"
     elif "BUSY" in active_lifecycles:
         activity = "BUSY"
@@ -191,6 +218,8 @@ def _public_binding(
         activity = "IDLE"
     else:
         activity = "UNKNOWN"
+    reason = runtime.get("channel_delivery_reason") if runtime else None
+    age = runtime.get("channel_delivery_age_seconds") if runtime else None
     return RuntimeBindingHealthPublic(
         binding_id=binding.binding_id,
         agent_instance_id=binding.agent_instance_id,
@@ -207,6 +236,11 @@ def _public_binding(
         applied=tuple(sorted(applied_by_digest.values(), key=lambda item: item.revision)),
         active_instance_count=active_instances,
         activity=activity,
+        last_observed_at=_last_observed.get(key),
+        channel_delivery_reason=reason if reason in (
+            "FOLLOWUP", "FOLLOWUP_OVERDUE", "QUEUED", "PREPARED", "DEFERRED", "UNKNOWN"
+        ) else None,
+        channel_delivery_age_seconds=age if type(age) is int and age >= 0 else None,
         channel_delivery=(
             runtime["channel_delivery"]
             if runtime and runtime.get("channel_delivery") in ("PENDING", "UNKNOWN")

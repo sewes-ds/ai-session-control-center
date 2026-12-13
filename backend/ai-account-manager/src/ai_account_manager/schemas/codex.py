@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 
 class CodexAccountProfile(BaseModel):
@@ -10,6 +10,12 @@ class CodexAccountProfile(BaseModel):
     has_config_toml: bool
     has_profile_json: bool
     status: str = Field(description="readable | missing_auth | missing_config | invalid_slug")
+
+
+    @computed_field
+    @property
+    def auth_ready(self) -> bool:
+        return self.has_auth_json and self.status == "readable"
 
 
 class CodexProfileDiscoveryResponse(BaseModel):
@@ -50,6 +56,16 @@ class CodexQuotaBucket(BaseModel):
     plan_type: str | None = None
     rate_limit_reached_type: str | None = None
     windows: list[CodexQuotaWindow] = Field(default_factory=list)
+
+
+    @computed_field
+    @property
+    def usage_note(self) -> str | None:
+        if self.limit_id in {"codex_spark", "gpt-5.3-codex-spark"} or (
+            self.limit_name == "GPT-5.3-Codex-Spark"
+        ):
+            return "Отдельный лимит модели Spark. Используется при выборе модели GPT-5.3-Codex-Spark."
+        return None
 
 
 class CodexQuotaSnapshot(BaseModel):

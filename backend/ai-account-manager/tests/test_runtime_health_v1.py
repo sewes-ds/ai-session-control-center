@@ -202,7 +202,7 @@ def test_runtime_outage_is_visible_without_default_or_false_health(tmp_path: Pat
     assert result.bindings[0].health == "RUNTIME_UNAVAILABLE"
     assert result.bindings[0].runtime_available is False
     assert result.bindings[0].diagnostic_code == "RUNTIME_UNAVAILABLE"
-    assert result.bindings[0].activity == "STOPPED"
+    assert result.bindings[0].activity == "UNKNOWN"
     assert result.agent_instances[0].available is False
     assert "secret transport detail" not in result.model_dump_json()
 
@@ -244,7 +244,7 @@ def test_runtime_health_route_is_authenticated_and_returns_sanitized_dto(
         )
         assert response.status_code == 200
         assert response.json()["bindings"][0]["health"] == "OUT_OF_SYNC"
-        assert response.json()["bindings"][0]["activity"] == "STOPPED"
+        assert response.json()["bindings"][0]["activity"] == "UNKNOWN"
         assert response.json()["telegram_e2e_verified"] is False
     finally:
         get_settings.cache_clear()
@@ -312,3 +312,25 @@ def test_runtime_activity_is_aggregated_without_process_details(
     encoded = result.model_dump_json()
     assert "private-" not in encoded
     assert "wrapper_pid" not in encoded
+
+@pytest.mark.parametrize("field", ["generation_id", "revision", "spec_digest"])
+def test_desired_drift_does_not_report_ready(field: str) -> None:
+    from ai_account_manager.integrations.runtime_health import _public_binding
+
+    binding = _binding()
+    desired = binding.desired.model_dump()
+    runtime = {"health": "RUNTIME_HEALTHY", "instances": [{"lifecycle": "BUSY"}],
+               "desired": desired, "channel_delivery": "PENDING",
+               "channel_delivery_reason": "FOLLOWUP", "channel_delivery_age_seconds": 5}
+    def read():
+        return _public_binding(binding, runtime=runtime, runtime_available=True, diagnostic_code=None)
+    good = read()
+    assert good.health == "RUNTIME_HEALTHY" and good.channel_delivery_age_seconds == 5
+    assert good.channel_delivery_reason == "FOLLOWUP"
+    desired[field] = {"revision": 99, "spec_digest": "sha256:" + "f"*64,
+                      "generation_id": "different"}[field]
+    changed = read()
+    assert changed.health == "OUT_OF_SYNC" and changed.activity == "BUSY"
+    offline = _public_binding(binding, runtime=None, runtime_available=False, diagnostic_code=None)
+    assert offline.activity == "UNKNOWN"
+    assert offline.last_observed_at == changed.last_observed_at

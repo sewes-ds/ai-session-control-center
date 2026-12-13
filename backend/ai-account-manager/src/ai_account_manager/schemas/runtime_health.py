@@ -64,6 +64,9 @@ class RuntimeBindingHealthPublic(BaseModel):
     applied: tuple[RuntimeAppliedPublic, ...] = ()
     active_instance_count: int = Field(ge=0)
     activity: RuntimeActivity
+    last_observed_at: float | None = None
+    channel_delivery_age_seconds: int | None = Field(default=None, ge=0)
+    channel_delivery_reason: str | None = None
     channel_delivery: Literal["PENDING", "UNKNOWN"] | None = None
     diagnostic_code: str | None = Field(default=None, max_length=100)
 

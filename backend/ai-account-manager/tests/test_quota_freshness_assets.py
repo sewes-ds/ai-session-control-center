@@ -247,7 +247,11 @@ def test_duplicate_confirmation_uses_one_request_and_same_key() -> None:
     payload = _run_node(
         "\n".join(
             [
-                "const state = {",
+                _javascript_function(javascript, "providerInfo"),
+                _javascript_function(javascript, "supports"),
+                _javascript_function(javascript, "providerForAction"),
+                "const state = {providers: [{provider_id:'other',actions:['quota']}],",
+                " accounts: [{account_slug:'account',provider_id:'other'}],",
                 " resetDialog: {accountSlug: 'account', credit: {credit_id: 'selected'},",
                 " idempotencyKey: 'same-key', busy: false}, mutationInFlight: false,",
                 "};",
@@ -310,6 +314,10 @@ def test_initial_refresh_skips_unreadable_and_preserves_partial_success() -> Non
     javascript = (MINIAPP / "assets" / "app.js").read_text(encoding="utf-8")
     functions = "\n".join(
         [
+            _javascript_function(javascript, "providerInfo"),
+            _javascript_function(javascript, "supports"),
+            _javascript_function(javascript, "providerForAction"),
+            _javascript_function(javascript, "accountsForAction"),
             _javascript_function(javascript, "authorizedAccounts"),
             _javascript_function(javascript, "quotaRefreshPath"),
             f"async {_javascript_function(javascript, 'runBoundedWorkers')}",
@@ -320,11 +328,12 @@ def test_initial_refresh_skips_unreadable_and_preserves_partial_success() -> Non
         "\n".join(
             [
                 "const state = {authStatus: 'ready', authReadyGeneration: 7,",
+                " providers: [{provider_id:'alternate',actions:['quota']}],",
                 " quotaInitialRefreshGeneration: 7, quotaInitialRefreshInFlight: true, accounts: [",
-                " {account_slug: 'one', has_auth_json: true, status: 'readable'},",
-                " {account_slug: 'two', has_auth_json: true, status: 'readable'},",
-                " {account_slug: 'skip-auth', has_auth_json: false, status: 'readable'},",
-                " {account_slug: 'skip-status', has_auth_json: true, status: 'unreadable'},",
+                " {account_slug: 'one', provider_id: 'alternate', auth_ready: true, status: 'readable'},",
+                " {account_slug: 'two', provider_id: 'alternate', auth_ready: true, status: 'readable'},",
+                " {account_slug: 'skip-auth', provider_id: 'alternate', auth_ready: false, status: 'readable'},",
+                " {account_slug: 'skip-status', provider_id: 'alternate', auth_ready: false, status: 'unreadable'},",
                 "]};",
                 "let active = 0; let maxActive = 0; const attempts = {};",
                 "const applied = []; const failures = [];",
@@ -395,7 +404,7 @@ def test_responsive_styles_and_cache_version_are_present() -> None:
     css = (MINIAPP / "assets" / "app.css").read_text(encoding="utf-8")
 
     assert "./assets/app.css?v=cus-runtime-onboarding-v1" in html
-    assert "./assets/app.js?v=cus-runtime-binding-v2" in html
+    assert "./assets/app.js?v=cus-runtime-binding-v3" in html
     assert "https://telegram.org/js/telegram-web-app.js?63" in html
     assert "@media (max-width: 380px)" in css
     assert "@media (prefers-color-scheme: dark)" in css
@@ -403,3 +412,23 @@ def test_responsive_styles_and_cache_version_are_present() -> None:
     assert ".freshness-pending" in css
     assert ".reset-credit-list" in css
     assert "overflow-wrap: anywhere" in css
+
+def test_second_provider_controls_settings_without_quota() -> None:
+    javascript = (MINIAPP / "assets" / "app.js").read_text(encoding="utf-8")
+    helpers = "\n".join(_javascript_function(javascript, name) for name in (
+        "providerInfo", "supports", "projectProvider", "renderSettingsBlock", "compactQuota",
+        "modelDisplayName", "currentCapabilities", "capabilityKey",
+    ))
+    result = _run_node(helpers + """
+    const state = {capabilityCache: new Map(), providers: [
+      {provider_id:"alternate",agent_aliases:["other"],actions:["settings"]}
+    ]};
+    function escapeHtml(s) {return s}
+    const project = {agent:"other",model:"model"};
+    const before = renderSettingsBlock(project);
+    state.providers[0].actions = [];
+    console.log(JSON.stringify([before.includes("model"),
+        renderSettingsBlock(project).includes("не поддерживаются"),
+        compactQuota(project).includes("недоступны")]));
+    """)
+    assert result == [True, True, True]

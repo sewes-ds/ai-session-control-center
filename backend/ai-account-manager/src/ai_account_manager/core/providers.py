@@ -6,11 +6,12 @@ _PROVIDER_REGISTRY = [
     ProviderDescriptor(
         provider_id="codex",
         display_name="Codex",
-        status="planned_first",
+        status="implemented",
         quota_supported=True,
         launch_supported=True,
-        implementation_stage="wp01_foundation",
-        notes="First target provider. Quota implementation is planned for a later WP.",
+        implementation_stage="runtime_v1",
+        notes="Account authorization and rate-limit snapshots are supported.",
+        actions=("accounts", "settings", "quota", "enrollment", "auth_status"),
     ),
     ProviderDescriptor(
         provider_id="claude_code",
@@ -19,6 +20,8 @@ _PROVIDER_REGISTRY = [
         quota_supported=False,
         launch_supported=True,
         implementation_stage="deepseek_v1",
+        actions=("accounts", "settings", "balance"),
+        agent_aliases=("claude",),
         notes=(
             "Claude Code harness with a server-side DeepSeek API profile. "
             "Official account balance is supported; rate-limit quota is not claimed."

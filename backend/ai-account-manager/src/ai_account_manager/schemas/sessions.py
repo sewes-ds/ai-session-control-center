@@ -19,6 +19,7 @@ class SessionQuotaSummary(BaseModel):
     model_id: str | None = None
     bucket_kind: Literal["standard", "spark", "unknown"] = "unknown"
     bucket_label: str | None = None
+    usage_note: str | None = None
     windows: list[SessionQuotaWindowSummary] = Field(default_factory=list)
     selected_limit_id: str | None = None
     selected_limit_name: str | None = None
