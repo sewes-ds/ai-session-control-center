@@ -829,6 +829,10 @@
       </section>`;
   }
 
+  function awaitingDelivery(project) {
+    return ["PENDING", "UNKNOWN"].includes(project.runtime_binding_health?.channel_delivery);
+  }
+
   function activityPill(project) {
     if (project.activity_status === "working") {
       const started = formatElapsedSince(project.task_started_at, "Начата");
@@ -841,6 +845,7 @@
       return statusPill(`В очереди${pending}`, "warning");
     }
     if (project.activity_status === "ready") {
+      if (awaitingDelivery(project)) return "";
       const completed = formatElapsedSince(project.last_task_completed_at, "Завершена");
       return statusPill(`Готов${completed ? ` · ${completed}` : ""}`, "success");
     }
@@ -853,19 +858,26 @@
   function deliveryPill(project) {
     const health = project.runtime_binding_health;
     const delivery = health?.channel_delivery;
-    if (["FOLLOWUP", "FOLLOWUP_OVERDUE"].includes(health?.channel_delivery_reason)) {
-      const age = health.channel_delivery_age_seconds;
-      const label = delivery === "UNKNOWN" ? "Уточнение не подтверждено" : "Ждём подтверждения уточнения";
-      return statusPill(label + (Number.isInteger(age) ? ` · ${age} с` : ""), delivery === "UNKNOWN" ? "danger" : "warning");
+    if (!awaitingDelivery(project)) return "";
+    const reason = health.channel_delivery_reason;
+    const age = health.channel_delivery_age_seconds;
+    const elapsed = Number.isInteger(age) && age >= 0 ? ` · ${age} с` : "";
+    const followup = ["FOLLOWUP", "FOLLOWUP_OVERDUE"].includes(reason);
+    if (delivery === "UNKNOWN") {
+      const label = followup ? "Уточнение не подтверждено" : "Доставка не подтверждена";
+      return statusPill(label + elapsed + " · Не отправляйте повторно", "danger");
     }
-    if (delivery === "UNKNOWN") return statusPill("Доставка не подтверждена", "danger");
-    if (delivery === "PENDING") return statusPill("Ожидается подтверждение ввода", "warning");
-    return "";
+    const label = followup ? "Ждём подтверждения уточнения"
+      : reason === "DEFERRED" ? "В очереди"
+      : reason === "PREPARED" ? "Подготовка отправки"
+      : "Ожидается подтверждение ввода";
+    return statusPill(label + elapsed, "warning");
   }
 
   function runtimeHealthPill(project) {
     const status = project.runtime_binding_health?.health;
     if (!status) return "";
+    if (status === "RUNTIME_HEALTHY" && awaitingDelivery(project)) return "";
     const labels = {
       RUNTIME_HEALTHY: ["Runtime готов", "success"],
       DEGRADED_CUS_SYNC: ["CUS недоступен · LKG", "warning"],
